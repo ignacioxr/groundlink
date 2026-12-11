@@ -3,16 +3,16 @@ import { getLinkStatus } from "@/lib/status";
 import { useVehicles } from "@/store/vehicles";
 
 const MPS_TO_KPH = 3.6;
+const EMPTY = "-";
 
 export function VehicleList() {
   const vehicles = useVehicles((s) => s.vehicles);
+  const connections = useVehicles((s) => s.connections);
   const now = useNow();
 
-  const list = Object.values(vehicles).sort((a, b) =>
-    a.vehicleId.localeCompare(b.vehicleId)
-  );
+  const ids = [...new Set([...Object.keys(vehicles), ...Object.keys(connections)])].sort();
 
-  if (list.length === 0) return <p>Waiting for telemetry...</p>;
+  if (ids.length === 0) return <p>Waiting for telemetry...</p>;
 
   return (
     <table className="vehicle-table">
@@ -27,17 +27,22 @@ export function VehicleList() {
         </tr>
       </thead>
       <tbody>
-        {list.map((v) => {
-          const status = getLinkStatus(v.lastSeen, now);
+        {ids.map((id) => {
+          const v = vehicles[id];
+          const connection = connections[id];
+          const status = getLinkStatus({ connection: connection?.state, lastSeen: v?.lastSeen, now });
 
           return (
-            <tr key={v.vehicleId} data-status={status}>
-              <td>{v.vehicleId}</td>
-              <td>{status}</td>
-              <td>{v.battery.toFixed(0)}%</td>
-              <td>{(v.speedMps * MPS_TO_KPH).toFixed(1)} km/h</td>
-              <td>{v.heading}°</td>
-              <td>{(Math.max(0, now - v.lastSeen) / 1000).toFixed(1)}s ago</td>
+            <tr key={id} data-status={status}>
+              <td>{id}</td>
+              <td>
+                {status}
+                {status === "OFFLINE" && connection && ` (${connection.reason})`}
+              </td>
+              <td>{v ? `${v.battery.toFixed(0)}%` : EMPTY}</td>
+              <td>{v ? `${(v.speedMps * MPS_TO_KPH).toFixed(1)} km/h` : EMPTY}</td>
+              <td>{v ? `${v.heading}°` : EMPTY}</td>
+              <td>{v ? `${(Math.max(0, now - v.lastSeen) / 1000).toFixed(1)}s ago` : EMPTY}</td>
             </tr>
           );
         })}

@@ -25,3 +25,4 @@ body {
 
 tr[data-status="STALE"] { color: #f5a623; }
 tr[data-status="LOST"]  { color: #ff4d4f; }
+tr[data-status="OFFLINE"] { color: #888; }
