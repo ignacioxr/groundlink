@@ -1,26 +1,43 @@
-import mqtt from "mqtt";
+import mqtt, { MqttClient } from "mqtt";
 import { createFleet, step, toTelemetry } from "./vehicle.js";
 import { config } from "./config.js";
+import { topics, VehicleStatusMessage } from "./topics.js";
 
-const telemetryTopic = (id: string) => `vehicles/${id}/telemetry`;
+const statusPayload = (msg: VehicleStatusMessage) => JSON.stringify(msg);
 
 let fleet = createFleet(config.vehicleCount, config.origin);
-let timer: NodeJS.Timeout | undefined;
+const clients = new Map<string, MqttClient>();
+
+for (const v of fleet) clients.set(v.id, connectVehicle(v.id));
+
+function connectVehicle(id: string): MqttClient {
+  const client = mqtt.connect(config.brokerUrl, {
+    clientId: `sim-${id}`,
+    keepalive: config.keepaliveSec,
+    will: {
+      topic: topics.status(id),
+      payload: statusPayload({ vehicleId: id, state: "OFFLINE", reason: "connection-lost" }),
+      qos: 1,
+      retain: true
+    }
+  });
+
+  client.on("connect", () => {
+    console.log(`[sim] ${id} connected`);
+    client.publish(
+      topics.status(id),
+      statusPayload({ vehicleId: id, state: "ONLINE", reason: "connected" }),
+      { qos: 1, retain: true }
+    );
+  });
+
+  client.on("error", (err) => console.error(`[sim] ${id} MQTT error:`, err.message));
+
+  return client;
+}
+
 let lastTick = Date.now();
-
-const client = mqtt.connect(config.brokerUrl);
-
-client.on("connect", () => {
-  console.log(`[sim] connected to ${config.brokerUrl}: ${fleet.length} vehicles @ ${config.publishHz} Hz`);
-
-  if(timer) return;
-
-  lastTick = Date.now();
-  timer = setInterval(tick, 1000 / config.publishHz);
-});
-
-client.on("reconnect", () => console.warn("[sim] reconnecting..."));
-client.on("error", (err) => console.error("[sim] MQTT error:", err.message));
+const timer = setInterval(tick, 1000 / config.publishHz);
 
 function tick() {
   const now = Date.now();
@@ -29,16 +46,37 @@ function tick() {
 
   fleet = fleet.map((v) => step(v, dtSec));
 
-  for(const v of fleet) {
-    client.publish(telemetryTopic(v.id), JSON.stringify(toTelemetry(v, now)), { qos: 0 });
+  for (const v of fleet) {
+    const client = clients.get(v.id);
+
+    if (!client?.connected) continue;
+    client.publish(topics.telemetry(v.id), JSON.stringify(toTelemetry(v, now)), { qos: 0 });
   }
 }
 
-function shutdown() {
-  console.log("[sim] shutting down");
+let shuttingDown = false;
 
+async function shutdown() {
+  if (shuttingDown) return;
+  
+  shuttingDown = true;
+  console.log("[sim] shutting down");
   clearInterval(timer);
-  client.end(false, {}, () => process.exit(0));
+
+  await Promise.allSettled(
+    [...clients].map(async ([id, client]) => {
+      if (client.connected) {
+        await client.publishAsync(
+          topics.status(id),
+          statusPayload({ vehicleId: id, state: "OFFLINE", reason: "shutdown" }),
+          { qos: 1, retain: true }
+        );
+      }
+
+      await client.endAsync();
+    })
+  );
+  process.exit(0);
 }
 
 process.on("SIGINT", shutdown);

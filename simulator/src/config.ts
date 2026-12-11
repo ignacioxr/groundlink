@@ -19,5 +19,6 @@ export const config = {
   origin: {
     lat: num("ORIGIN_LAT", 47.6062),
     lon: num("ORIGIN_LON", -122.3321)
-  }
+  },
+  keepaliveSec: num("MQTT_KEEPALIVE_SEC", 5),
 } as const;
