@@ -1,3 +1,4 @@
+import { VehicleCommands } from "@/components/VehicleCommands";
 import { useNow } from "@/shared/hooks/useNow";
 import { getLinkStatus } from "@/lib/status";
 import { useVehicles } from "@/store/vehicles";
@@ -20,10 +21,12 @@ export function VehicleList() {
         <tr>
           <th>Vehicle</th>
           <th>Link</th>
+          <th>Mode</th>
           <th>Battery</th>
           <th>Speed</th>
           <th>Heading</th>
           <th>Last seen</th>
+          <th>Commands</th>
         </tr>
       </thead>
       <tbody>
@@ -39,14 +42,18 @@ export function VehicleList() {
                 {status}
                 {status === "OFFLINE" && connection && ` (${connection.reason})`}
               </td>
+              <td>{v ? v.mode : EMPTY}</td>
               <td>{v ? `${v.battery.toFixed(0)}%` : EMPTY}</td>
               <td>{v ? `${(v.speedMps * MPS_TO_KPH).toFixed(1)} km/h` : EMPTY}</td>
               <td>{v ? `${v.heading}°` : EMPTY}</td>
               <td>{v ? `${(Math.max(0, now - v.lastSeen) / 1000).toFixed(1)}s ago` : EMPTY}</td>
+              <td>
+                <VehicleCommands vehicleId={id} link={status} />
+              </td>
             </tr>
           );
         })}
       </tbody>
     </table>
-  )
+  );
 }
