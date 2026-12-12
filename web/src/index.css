@@ -26,3 +26,29 @@ body {
 tr[data-status="STALE"] { color: #f5a623; }
 tr[data-status="LOST"]  { color: #ff4d4f; }
 tr[data-status="OFFLINE"] { color: #888; }
+
+.vehicle-commands {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vehicle-commands button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #222;
+  color: #eee;
+  cursor: pointer;
+}
+
+.vehicle-commands button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.command-state { font-size: 0.85rem; }
+.command-state[data-state="PENDING"]  { color: #f5a623; }
+.command-state[data-state="ACCEPTED"] { color: #52c41a; }
+.command-state[data-state="REJECTED"] { color: #ff4d4f; }
+.command-state[data-state="TIMEOUT"]  { color: #ff4d4f; }
