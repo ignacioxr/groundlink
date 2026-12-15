@@ -12,6 +12,8 @@ import { config } from "@/config";
 import {
   ARROW_IMAGE_ID,
   createArrowImage,
+  createSymbolImage,
+  sidcFromImageId,
   VEHICLE_LAYERS,
   VEHICLE_SOURCE_ID,
 } from "@/components/mapStyle";
@@ -40,6 +42,8 @@ export function VehicleMap() {
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const pixelRatio = window.devicePixelRatio;
+
     const map = new MapLibreMap({
       container: containerRef.current,
       style: config.map.styleUrl,
@@ -50,8 +54,16 @@ export function VehicleMap() {
     map.addControl(new NavigationControl(), "top-right");
     map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
 
+    map.setMissingStyleImageResolver((id) => {
+      const sidc = sidcFromImageId(id);
+      if (!sidc || map.hasImage(id)) return;
+
+      const image = createSymbolImage(sidc, pixelRatio);
+      if (image) map.addImage(id, image, { pixelRatio });
+    });
+
     map.on("load", () => {
-      map.addImage(ARROW_IMAGE_ID, createArrowImage(), { sdf: true });
+      map.addImage(ARROW_IMAGE_ID, createArrowImage(pixelRatio), { sdf: true, pixelRatio });
       map.addSource(VEHICLE_SOURCE_ID, { type: "geojson", data: EMPTY_COLLECTION });
 
       for (const layer of VEHICLE_LAYERS) map.addLayer(layer);

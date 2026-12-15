@@ -1,17 +1,21 @@
 import type { ExpressionSpecification, LayerSpecification } from "maplibre-gl";
+import ms from "milsymbol";
 import type { LinkStatus } from "@/lib/status";
 
 export const VEHICLE_SOURCE_ID = "vehicles";
 export const ARROW_IMAGE_ID = "heading-arrow";
+export const SIDC_IMAGE_PREFIX = "sidc:";
 
-const ARROW_SIZE_PX = 32;
-const DOT_RADIUS_PX = 7;
-const DOT_STROKE_PX = 2;
-const ARROW_OFFSET_PX = -14;
-const LABEL_OFFSET_EM = 1.4;
+const SYMBOL_SIZE_PX = 24;
+const ARROW_SIZE_PX = 24;
+const ARROW_OFFSET_PX = -34;
+const RING_RADIUS_PX = 21;
+const RING_STROKE_PX = 3;
+const LABEL_OFFSET_EM = 1.9;
 const LABEL_SIZE_PX = 12;
 const OFFLINE_OPACITY = 0.4;
 const ONLINE_OPACITY = 1;
+const HIDDEN_OPACITY = 0;
 
 export const STATUS_COLORS: Record<LinkStatus, string> = {
   OK: "#52c41a",
@@ -36,7 +40,26 @@ const statusOpacity: ExpressionSpecification = [
   ONLINE_OPACITY,
 ];
 
+const ringOpacity: ExpressionSpecification = [
+  "case",
+  ["==", ["get", "status"], "OK"],
+  HIDDEN_OPACITY,
+  ONLINE_OPACITY,
+];
+
 export const VEHICLE_LAYERS: LayerSpecification[] = [
+  {
+    id: "vehicle-status-ring",
+    type: "circle",
+    source: VEHICLE_SOURCE_ID,
+    paint: {
+      "circle-radius": RING_RADIUS_PX,
+      "circle-opacity": HIDDEN_OPACITY,
+      "circle-stroke-width": RING_STROKE_PX,
+      "circle-stroke-color": statusColor,
+      "circle-stroke-opacity": ringOpacity,
+    },
+  },
   {
     id: "vehicle-heading",
     type: "symbol",
@@ -50,20 +73,21 @@ export const VEHICLE_LAYERS: LayerSpecification[] = [
       "icon-ignore-placement": true,
     },
     paint: {
-      "icon-color": statusColor,
+      "icon-color": "#eeeeee",
       "icon-opacity": statusOpacity,
     },
   },
   {
-    id: "vehicle-dot",
-    type: "circle",
+    id: "vehicle-symbol",
+    type: "symbol",
     source: VEHICLE_SOURCE_ID,
+    layout: {
+      "icon-image": ["concat", SIDC_IMAGE_PREFIX, ["get", "sidc"]],
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+    },
     paint: {
-      "circle-radius": DOT_RADIUS_PX,
-      "circle-color": statusColor,
-      "circle-opacity": statusOpacity,
-      "circle-stroke-width": DOT_STROKE_PX,
-      "circle-stroke-color": "#111111",
+      "icon-opacity": statusOpacity,
     },
   },
   {
@@ -86,15 +110,22 @@ export const VEHICLE_LAYERS: LayerSpecification[] = [
   },
 ];
 
-export function createArrowImage(): ImageData {
+function canvasToImageData(canvas: HTMLCanvasElement): ImageData {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("2D canvas context is not available");
+
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+export function createArrowImage(pixelRatio: number): ImageData {
+  const s = ARROW_SIZE_PX * pixelRatio;
   const canvas = document.createElement("canvas");
-  canvas.width = ARROW_SIZE_PX;
-  canvas.height = ARROW_SIZE_PX;
+  canvas.width = s;
+  canvas.height = s;
 
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2D canvas context is not available");
 
-  const s = ARROW_SIZE_PX;
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
   ctx.moveTo(s * 0.5, s * 0.05);
@@ -105,4 +136,16 @@ export function createArrowImage(): ImageData {
   ctx.fill();
 
   return ctx.getImageData(0, 0, s, s);
+}
+
+export function sidcFromImageId(imageId: string): string | null {
+  return imageId.startsWith(SIDC_IMAGE_PREFIX) ? imageId.slice(SIDC_IMAGE_PREFIX.length) : null;
+}
+
+export function createSymbolImage(sidc: string, pixelRatio: number): ImageData | null {
+  const symbol = new ms.Symbol(sidc, { size: SYMBOL_SIZE_PX * pixelRatio });
+
+  if (!symbol.isValid()) return null;
+
+  return canvasToImageData(symbol.asCanvas());
 }
