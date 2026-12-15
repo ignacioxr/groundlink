@@ -14,5 +14,7 @@ function num(name: string, fallback: number): number {
 
 export const config = {
   brokerUrl: process.env.BROKER_URL ?? "mqtt://localhost:1883",
+  cotPort: num("COT_PORT", 8087),
   cotStaleSec: num("COT_STALE_SEC", 10),
+  cotMinIntervalMs: num("COT_MIN_INTERVAL_MS", 1000),
 } as const;

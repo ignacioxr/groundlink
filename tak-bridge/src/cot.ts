@@ -43,7 +43,6 @@ export function toCotEvent({ telemetry: t, now, staleSec }: CotInput): string {
   const id = escapeXml(t.vehicleId);
 
   return [
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`,
     `<event version="2.0" uid="${escapeXml(cotUid(t.vehicleId))}" type="${UGV_COT_TYPE}" how="${how}"`,
     ` time="${isoTime(now)}" start="${isoTime(now)}" stale="${isoTime(now + staleSec * MS_PER_SEC)}">`,
     `<point lat="${t.lat}" lon="${t.lon}" hae="${t.hae}" ce="${ce}" le="${le}"/>`,

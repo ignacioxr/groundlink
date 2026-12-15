@@ -1,7 +1,3 @@
-export const TELEMETRY_SUBSCRIPTION = "vehicles/+/telemetry";
-
-const TELEMETRY_TOPIC = /^vehicles\/([^/]+)\/telemetry$/;
-
 export type Telemetry = {
   vehicleId: string;
   ts: number;
@@ -14,28 +10,27 @@ export type Telemetry = {
   gpsDenied: boolean;
 };
 
-export function vehicleIdFromTopic(topic: string): string | null {
-  return TELEMETRY_TOPIC.exec(topic)?.[1] ?? null;
-}
+export const CONNECTION_STATES = ["ONLINE", "OFFLINE"] as const;
+export type ConnectionState = (typeof CONNECTION_STATES)[number];
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-export function parseTelemetry(vehicleId: string, raw: string): Telemetry | null {
-  let data: unknown;
-
+function parseObject(raw: string): Record<string, unknown> | null {
   try {
-    data = JSON.parse(raw);
+    const data: unknown = JSON.parse(raw);
+    return typeof data === "object" && data !== null ? (data as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
 
-  if (typeof data !== "object" || data === null) return null;
+export function parseTelemetry(vehicleId: string, raw: string): Telemetry | null {
+  const d = parseObject(raw);
+  if (!d) return null;
 
-  const d = data as Record<string, unknown>;
   const numbers = [d.ts, d.lat, d.lon, d.hae, d.heading, d.speedMps, d.battery];
-
   if (!numbers.every(isFiniteNumber)) return null;
 
   return {
@@ -49,4 +44,10 @@ export function parseTelemetry(vehicleId: string, raw: string): Telemetry | null
     battery: d.battery as number,
     gpsDenied: d.gpsDenied === true,
   };
+}
+
+export function parseConnectionState(raw: string): ConnectionState | null {
+  const state = parseObject(raw)?.state;
+
+  return (CONNECTION_STATES as readonly unknown[]).includes(state) ? (state as ConnectionState) : null;
 }
