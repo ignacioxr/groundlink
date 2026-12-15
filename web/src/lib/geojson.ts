@@ -1,10 +1,12 @@
 import type { Feature, FeatureCollection, Point } from "geojson";
 import { getLinkStatus, type LinkStatus } from "@/lib/status";
-import type { VehicleState } from "@/store/vehicles";
+import { UGV_SIDC } from "@/lib/symbology";
 import type { VehicleStatusMessage } from "@/shared/types";
+import type { VehicleState } from "@/store/vehicles";
 
 export type VehicleFeatureProps = {
   vehicleId: string;
+  sidc: string;
   heading: number;
   status: LinkStatus;
 };
@@ -24,6 +26,7 @@ export function toVehicleFeatures({ vehicles, connections, now }: FeatureInput):
     geometry: { type: "Point", coordinates: [v.lon, v.lat] },
     properties: {
       vehicleId: v.vehicleId,
+      sidc: UGV_SIDC,
       heading: v.heading,
       status: getLinkStatus({
         connection: connections[v.vehicleId]?.state,

@@ -1,0 +1,1 @@
+export const UGV_SIDC = "SFGPEV----";
