@@ -6,11 +6,14 @@ Command-and-control (C2) console for monitoring autonomous ground vehicles in re
 
 ```
 simulator (Node) --MQTT/TCP :1883--> Mosquitto broker --MQTT/WebSocket :9001--> web (React)
+                                            |
+                                            +--MQTT/TCP :1883--> tak-bridge (Node) --CoT/TCP :8087--> ATAK / WinTAK / iTAK
 ```
 
 - **broker/**: Mosquitto config (raw MQTT on 1883, MQTT over WebSockets on 9001)
 - **simulator/**: simulated vehicle fleet; one MQTT client per vehicle, publishing telemetry and connection status and executing commands
 - **web/**: React + TypeScript + Vite operator console
+- **tak-bridge/**: translates vehicle telemetry and status into Cursor on Target (CoT) and streams it to TAK clients over TCP
 
 ## MQTT topics
 
@@ -73,6 +76,33 @@ The console sends `HALT` / `RESUME` with a unique `commandId`. The vehicle appli
 
 **Known limitation:** a command already handed to the broker can still reach a vehicle late (for example after a link freeze). The next step is MQTT 5 message expiry on commands, so the broker drops them once they are too old to be safe.
 
+## TAK integration (Cursor on Target)
+
+TAK clients (ATAK on Android, WinTAK, iTAK) exchange **Cursor on Target (CoT)**, an XML event format that says "this thing is at this place, as of this time". The `tak-bridge` service subscribes to the same MQTT topics as the console and streams CoT to any TAK client that connects to it.
+
+**Why a separate bridge:** TAK clients speak raw TCP, which a browser cannot serve, and keeping the TAK protocol at the edge means the rest of the system only speaks MQTT. Adding another consumer (TAK, a logger, an analytics service) does not change the vehicles or the console.
+
+**How telemetry maps to CoT:**
+
+| CoT field | Value | Meaning |
+|---|---|---|
+| `uid` | `groundlink.{vehicleId}` | Stable id, so each update moves the same marker |
+| `type` | `a-f-G-E-V` | Friendly ground vehicle (equipment). Same taxonomy as the MIL-STD-2525 SIDC `SFGPEV` the console draws, so both show the same symbol |
+| `how` | `m-g`, or `h-e` when GPS is denied | Machine GPS, or human estimated |
+| `time` / `start` | Bridge receive time | Not the vehicle timestamp, to avoid clock skew (same rule as the console) |
+| `stale` | `time` + 10 s | When TAK should stop trusting the position. This is TAK's equivalent of the console's STALE/LOST logic |
+| `point` | `lat`, `lon`, `hae`, `ce`, `le` | Position, height above the WGS84 ellipsoid, horizontal and vertical error in meters (`9999999` = unknown when GPS is denied) |
+| `detail/contact` | `callsign` | The label shown on the map |
+| `detail/track` | `course`, `speed` | Heading in degrees, speed in m/s |
+
+**Stream behavior:**
+
+- **Throttled to 1 Hz per vehicle.** TAK often runs over constrained tactical radio links, and 5 Hz telemetry adds nothing to a map. The newest position wins.
+- **Snapshot on connect.** A client that connects receives the last known state of every vehicle immediately, instead of an empty map until the next update.
+- **OFFLINE means stale now.** When a vehicle's status turns OFFLINE, the bridge re-sends its last position with `stale` equal to `time`, so TAK clients mark it stale immediately instead of waiting 10 s.
+- **Slow clients do not hold the bridge back.** If a client has more than 64 KB waiting to be sent, new updates for that client are dropped. Positions are perishable, so the next update replaces a dropped one.
+- **Framing.** Events are written one after another, separated by a newline, with no XML declaration. TAK clients split the stream on `</event>`, and an `<?xml ...?>` declaration preceded by a newline is invalid XML, which made clients drop every event after the first.
+
 ## Run locally
 
 Requires Node 22+ and Docker.
@@ -84,6 +114,9 @@ cd simulator && cp .env.example .env && npm i && npm start
 
 # in another terminal
 cd web && cp .env.example .env && npm i && npm run dev
+
+# in another terminal (optional, for TAK clients)
+cd tak-bridge && cp .env.example .env && npm i && npm start
 ```
 
 Watch status and command traffic as the broker sees it:
@@ -98,6 +131,22 @@ Send a command by hand:
 docker compose exec broker mosquitto_pub -q 1 -t vehicles/ugv-01/commands -m '{"commandId":"t1","type":"HALT","issuedAt":0}'
 ```
 
+Read the CoT stream as a TAK client would (one line per event):
+
+```bash
+nc localhost 8087
+```
+
+## Connect ATAK
+
+Tested with ATAK-CIV (Civil Use) from Google Play.
+
+1. Put the phone on the same Wi-Fi network as the machine running the bridge, and find that machine's IP (`ipconfig getifaddr en0` on macOS).
+2. Check the bridge is reachable through that IP: `nc <ip> 8087` should print events. On macOS, allow `node` to accept incoming connections if asked.
+3. In ATAK: menu > Settings > Network Preferences > TAK Servers > Add.
+4. Name: `Groundlink`, Address: the IP from step 1. Check Advanced Options, set Streaming Protocol to TCP and Server Port to `8087`. No SSL, username or password.
+5. The bridge logs `[cot] client connected`. The vehicles appear in Seattle (the simulator's default origin).
+
 ## Failure-mode checks
 
 | Action | Expected in the console |
@@ -110,6 +159,15 @@ docker compose exec broker mosquitto_pub -q 1 -t vehicles/ugv-01/commands -m '{"
 | Send the same `commandId` twice | One state change, two identical acks |
 | `kill -STOP`, click HALT, wait 5 s | `HALT TIMEOUT`; after a quick `kill -CONT`, a late `HALT ACCEPTED` |
 
+With a TAK client connected:
+
+| Action | Expected in ATAK |
+|---|---|
+| Ctrl+C the simulator | Vehicles marked stale immediately (OFFLINE status mapped to `stale` = now) |
+| `kill -STOP` the simulator | Vehicles marked stale after 10 s on their own (CoT `stale`), before the keepalive OFFLINE arrives |
+| Ctrl+C the bridge, then `npm start` | ATAK reconnects and receives a snapshot of every vehicle at once |
+| Close the client abruptly | The bridge logs the client error and keeps serving other clients |
+
 Clear a retained status left by a vehicle that no longer exists:
 
 ```bash
@@ -120,4 +178,7 @@ An empty retained payload deletes the retained message; the console ignores empt
 
 ## Security note
 
-The broker allows anonymous connections over plain TCP/WebSocket. This is for local development only; a real deployment needs TLS and per-client authentication and ACLs (for example, only the console may publish to `commands`, and only vehicle `X` may publish to `vehicles/X/...`).
+The broker allows anonymous connections over plain TCP/WebSocket, and the TAK bridge serves plain, unauthenticated TCP on 8087. Both are for local development only. A real deployment needs:
+
+- **Broker:** TLS and per-client authentication and ACLs (for example, only the console may publish to `commands`, and only vehicle `X` may publish to `vehicles/X/...`).
+- **TAK:** TLS on port 8089 with client certificates, so only enrolled devices receive vehicle positions.
