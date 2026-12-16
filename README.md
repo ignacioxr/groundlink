@@ -1,6 +1,6 @@
 # Groundlink
 
-Command-and-control (C2) console for monitoring autonomous ground vehicles in real time.
+Command-and-control (C2) console for monitoring and commanding autonomous ground vehicles in real time. The vehicles are simulated.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ simulator (Node) --MQTT/TCP :1883--> Mosquitto broker --MQTT/WebSocket :9001--> 
 
 - **broker/**: Mosquitto config (raw MQTT on 1883, MQTT over WebSockets on 9001)
 - **simulator/**: simulated vehicle fleet; one MQTT client per vehicle, publishing telemetry and connection status and executing commands
-- **web/**: React + TypeScript + Vite operator console
+- **web/**: React + TypeScript + Vite operator console: live map (MapLibre, MIL-STD-2525 symbols), link status, and HALT / RESUME commands
 - **tak-bridge/**: translates vehicle telemetry and status into Cursor on Target (CoT) and streams it to TAK clients over TCP
 
 ## MQTT topics
@@ -36,7 +36,7 @@ Units on the wire are SI (meters, m/s). Conversion happens only at the display l
 
 The console combines two independent signals:
 
-1. **Broker-confirmed (Last Will and Testament).** Each vehicle connects with a will of `OFFLINE / connection-lost` (retained, QoS 1). If the connection dies without a clean disconnect, the broker publishes it for the vehicle. A missing connection is detected after 1.5 x the keepalive (5 s keepalive, so 7.5 s).
+1. **Broker-confirmed (Last Will and Testament).** Each vehicle connects with a will of `OFFLINE / connection-lost` (retained, QoS 1). If the connection dies without a clean disconnect, the broker publishes it for the vehicle. A silent connection is declared dead after 1.5 x the keepalive (5 s keepalive, so 7.5 s) plus the broker's own check interval: 7.6 to 9.3 s in local tests.
 2. **Telemetry age (UI side).** The console tracks when it last received telemetry for each vehicle (browser receive time, not the vehicle timestamp, to avoid clock skew). A ticking clock re-renders the list so silence becomes visible even when no messages arrive.
 
 Link status shown per vehicle:
@@ -46,7 +46,7 @@ Link status shown per vehicle:
 | `OFFLINE` | The broker reported OFFLINE (wins over everything else) |
 | `OK` | Last telemetry less than 1.5 s ago |
 | `STALE` | 1.5 s to 5 s, or online but no telemetry yet |
-| `LOST` | More than 5 s with no telemetry |
+| `LOST` | 5 s or more with no telemetry |
 
 The telemetry timeout catches a vehicle whose connection is still open but whose publisher is stuck. The will catches a dead connection, confirmed by the broker.
 
@@ -72,9 +72,9 @@ The console sends `HALT` / `RESUME` with a unique `commandId`. The vehicle appli
 
 - Commands are disabled for `LOST` and `OFFLINE` vehicles.
 - `HALT` is never blocked by a pending command; `RESUME` is.
-- Nothing is sent while the console's own broker connection is down, so a command cannot be queued and delivered much later.
+- Nothing is sent while the console's own broker connection is down, so commands clicked while offline are not queued and delivered later.
 
-**Known limitation:** a command already handed to the broker can still reach a vehicle late (for example after a link freeze). The next step is MQTT 5 message expiry on commands, so the broker drops them once they are too old to be safe.
+**Known limitation:** a command sent just before a link freezes or drops can still reach a vehicle late, because QoS 1 retries it after reconnecting. The next step is MQTT 5 message expiry on commands, so the broker drops them once they are too old to be safe, plus an age check on the vehicle.
 
 ## TAK integration (Cursor on Target)
 
@@ -89,7 +89,7 @@ TAK clients (ATAK on Android, WinTAK, iTAK) exchange **Cursor on Target (CoT)**,
 | `uid` | `groundlink.{vehicleId}` | Stable id, so each update moves the same marker |
 | `type` | `a-f-G-E-V` | Friendly ground vehicle (equipment). Same taxonomy as the MIL-STD-2525 SIDC `SFGPEV` the console draws, so both show the same symbol |
 | `how` | `m-g`, or `h-e` when GPS is denied | Machine GPS, or human estimated |
-| `time` / `start` | Bridge receive time | Not the vehicle timestamp, to avoid clock skew (same rule as the console) |
+| `time` / `start` | Bridge send time | Not the vehicle timestamp, to avoid clock skew (same rule as the console) |
 | `stale` | `time` + 10 s | When TAK should stop trusting the position. This is TAK's equivalent of the console's STALE/LOST logic |
 | `point` | `lat`, `lon`, `hae`, `ce`, `le` | Position, height above the WGS84 ellipsoid, horizontal and vertical error in meters (`9999999` = unknown when GPS is denied) |
 | `detail/contact` | `callsign` | The label shown on the map |
@@ -98,14 +98,14 @@ TAK clients (ATAK on Android, WinTAK, iTAK) exchange **Cursor on Target (CoT)**,
 **Stream behavior:**
 
 - **Throttled to 1 Hz per vehicle.** TAK often runs over constrained tactical radio links, and 5 Hz telemetry adds nothing to a map. The newest position wins.
-- **Snapshot on connect.** A client that connects receives the last known state of every vehicle immediately, instead of an empty map until the next update.
+- **Snapshot on connect.** A client that connects receives the last known state of every vehicle the bridge has seen since it started, instead of an empty map until the next update.
 - **OFFLINE means stale now.** When a vehicle's status turns OFFLINE, the bridge re-sends its last position with `stale` equal to `time`, so TAK clients mark it stale immediately instead of waiting 10 s.
 - **Slow clients do not hold the bridge back.** If a client has more than 64 KB waiting to be sent, new updates for that client are dropped. Positions are perishable, so the next update replaces a dropped one.
 - **Framing.** Events are written one after another, separated by a newline, with no XML declaration. TAK clients split the stream on `</event>`, and an `<?xml ...?>` declaration preceded by a newline is invalid XML, which made clients drop every event after the first.
 
 ## Run locally
 
-Requires Node 22+ and Docker.
+Requires Node 22.12+ and Docker.
 
 ```bash
 docker compose up -d
@@ -149,23 +149,30 @@ Tested with ATAK-CIV (Civil Use) from Google Play.
 
 ## Failure-mode checks
 
+The simulator and the bridge run with the same command line, so find the simulator's process id by excluding the one listening on 8087. Run this again after each simulator restart:
+
+```bash
+SIM_PID=$(pgrep -f "^node .*src/index.ts" | grep -vx "$(lsof -ti tcp:8087 -sTCP:LISTEN)")
+```
+
 | Action | Expected in the console |
 |---|---|
 | Ctrl+C the simulator | `OFFLINE (shutdown)` immediately |
 | Refresh the browser with the simulator stopped | `OFFLINE` rows restored from retained status |
-| `kill -9 $(pgrep -f "^node .*src/index.ts")` | `OFFLINE (connection-lost)` almost instantly (the OS closes the socket, the broker publishes the will) |
-| `kill -STOP $(pgrep -f "^node .*src/index.ts")` | `STALE` at ~1.5 s, `LOST` at ~5 s, `OFFLINE (connection-lost)` at ~7.5 s (keepalive timeout, like a dead radio link) |
-| `kill -CONT` the same process | Reconnects, publishes `ONLINE`, back to `OK` |
+| `kill -9 $SIM_PID` | `OFFLINE (connection-lost)` almost instantly (the OS closes the socket, the broker publishes the will) |
+| `kill -STOP $SIM_PID` | `STALE` at ~1.5 s, `LOST` at ~5 s, `OFFLINE (connection-lost)` at ~8 to 9 s (keepalive timeout, like a dead radio link) |
+| `kill -CONT $SIM_PID` after OFFLINE | Reconnects, publishes `ONLINE`, back to `OK` |
 | Send the same `commandId` twice | One state change, two identical acks |
-| `kill -STOP`, click HALT, wait 5 s | `HALT TIMEOUT`; after a quick `kill -CONT`, a late `HALT ACCEPTED` |
+| `kill -STOP $SIM_PID`, click HALT right away, wait 5 s | `HALT TIMEOUT`; after a quick `kill -CONT $SIM_PID`, a late `HALT ACCEPTED` |
 
 With a TAK client connected:
 
 | Action | Expected in ATAK |
 |---|---|
 | Ctrl+C the simulator | Vehicles marked stale immediately (OFFLINE status mapped to `stale` = now) |
-| `kill -STOP` the simulator | Vehicles marked stale after 10 s on their own (CoT `stale`), before the keepalive OFFLINE arrives |
-| Ctrl+C the bridge, then `npm start` | ATAK reconnects and receives a snapshot of every vehicle at once |
+| `kill -STOP $SIM_PID` | Vehicles marked stale at ~8 to 9 s, when the keepalive OFFLINE arrives |
+| `kill -STOP` both the simulator and the bridge | Vehicles marked stale ~10 s after the last update on their own (CoT `stale`), with no message from the bridge |
+| Ctrl+C the bridge, then `npm start` | ATAK reconnects and the active vehicles reappear |
 | Close the client abruptly | The bridge logs the client error and keeps serving other clients |
 
 Clear a retained status left by a vehicle that no longer exists:
@@ -175,6 +182,13 @@ docker compose exec broker mosquitto_pub -t "vehicles/<id>/status" -r -n
 ```
 
 An empty retained payload deletes the retained message; the console ignores empty payloads.
+
+## Current limitations
+
+- **GPS-denied is only partly implemented.** The telemetry field and the CoT mapping exist, but the simulator always reports `gpsDenied: false` and the console does not display it yet.
+- **Altitude is not simulated.** `hae` is always 0.
+- **No automated tests yet.** The failure-mode checks above are manual.
+- **The console does not show its own broker connection.** If it drops, every vehicle becomes `LOST`.
 
 ## Security note
 
