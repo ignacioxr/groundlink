@@ -4,11 +4,7 @@ Command-and-control (C2) console for monitoring and commanding autonomous ground
 
 ## Architecture
 
-```
-simulator (Node) --MQTT/TCP :1883--> Mosquitto broker --MQTT/WebSocket :9001--> web (React)
-                                            |
-                                            +--MQTT/TCP :1883--> tak-bridge (Node) --CoT/TCP :8087--> ATAK / WinTAK / iTAK
-```
+![Groundlink architecture: simulated vehicles, MQTT broker, web console and TAK bridge](docs/architecture.excalidraw.png)
 
 - **broker/**: Mosquitto config (raw MQTT on 1883, MQTT over WebSockets on 9001)
 - **simulator/**: simulated vehicle fleet; one MQTT client per vehicle, publishing telemetry and connection status and executing commands
