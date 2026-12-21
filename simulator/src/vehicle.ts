@@ -35,6 +35,7 @@ export function createFleet(count: number, origin: { lat: number; lon: number })
 export function step(v: Vehicle, dtSec: number): Vehicle {
   const batteryPct = Math.max(0, v.batteryPct - BATTERY_DRAIN_PCT_PER_SEC * dtSec);
 
+  if (batteryPct === 0) return { ...v, batteryPct, speedMps: 0, halted: true };
   if (v.halted) return { ...v, batteryPct };
 
   const turn = (Math.random() - 0.5) * 2 * MAX_TURN_DEG_PER_SEC * dtSec;
