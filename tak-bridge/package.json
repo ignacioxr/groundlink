@@ -7,7 +7,8 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env --import tsx src/index.ts",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "vitest run"
   },
   "dependencies": {
     "mqtt": "^5.17.0"
@@ -15,6 +16,7 @@
   "devDependencies": {
     "@types/node": "^22.20.7",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

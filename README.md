@@ -1,5 +1,7 @@
 # Groundlink
 
+[![CI](https://github.com/ignacioxr/groundlink/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ignacioxr/groundlink/actions/workflows/ci.yml)
+
 Command-and-control (C2) console for monitoring and commanding autonomous ground vehicles in real time. The vehicles are simulated.
 
 ## Architecture
@@ -143,6 +145,24 @@ Tested with ATAK-CIV (Civil Use) from Google Play.
 4. Name: `Groundlink`, Address: the IP from step 1. Check Advanced Options, set Streaming Protocol to TCP and Server Port to `8087`. No SSL, username or password.
 5. The bridge logs `[cot] client connected`. The vehicles appear in Seattle (the simulator's default origin).
 
+## Tests
+
+Unit tests run with Vitest and need no broker, browser or Docker. From the repo root:
+
+```bash
+(cd web && npm test)
+(cd simulator && npm test)
+(cd tak-bridge && npm test)
+```
+
+| Package | What is covered |
+|---|---|
+| `web` | Link status limits (`OK` / `STALE` / `LOST` / `OFFLINE`), when a command can be sent, acks, late acks and timeouts |
+| `simulator` | Movement, halting, stopping when the battery is depleted, rejected `RESUME` |
+| `tak-bridge` | Telemetry to CoT mapping, XML escaping, stream framing (no XML declaration), 1 Hz throttle |
+
+GitHub Actions runs the tests and the type-check for the three packages, plus the web lint and build, on every pull request and on every push to `main`.
+
 ## Failure-mode checks
 
 The simulator and the bridge run with the same command line, so find the simulator's process id by excluding the one listening on 8087. Run this again after each simulator restart:
@@ -183,7 +203,7 @@ An empty retained payload deletes the retained message; the console ignores empt
 
 - **GPS-denied is only partly implemented.** The telemetry field and the CoT mapping exist, but the simulator always reports `gpsDenied: false` and the console does not display it yet.
 - **Altitude is not simulated.** `hae` is always 0.
-- **No automated tests yet.** The failure-mode checks above are manual.
+- **No integration tests yet.** The unit tests cover the pure logic; the failure-mode checks above are manual.
 - **The console does not show its own broker connection.** If it drops, every vehicle becomes `LOST`.
 
 ## Security note
