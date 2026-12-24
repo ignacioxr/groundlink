@@ -7,6 +7,8 @@ import { useVehicles } from "@/store/vehicles";
 
 const FLUSH_MS = 100;
 const COMMAND_TIMEOUT_MS = 5000;
+const RESUME_EXPIRY_SEC = 5;
+const MQTT_PROTOCOL_VERSION = 5;
 
 let client: MqttClient | undefined;
 let flushTimer: ReturnType<typeof setInterval> | undefined;
@@ -17,7 +19,7 @@ const decoder = new TextDecoder();
 export function startMqtt() {
   if (client) return;
 
-  client = mqtt.connect(config.mqttUrl);
+  client = mqtt.connect(config.mqttUrl, { protocolVersion: MQTT_PROTOCOL_VERSION });
 
   client.on("connect", () => {
     console.log(`[mqtt] connected to ${config.mqttUrl}`);
@@ -57,7 +59,9 @@ export function sendCommand(vehicleId: string, type: CommandType) {
 
   track(vehicleId, { ...command, state: "PENDING" });
 
-  client.publish(topics.commands(vehicleId), JSON.stringify(command), { qos: 1 }, (err) => {
+  const properties = type === "RESUME" ? { messageExpiryInterval: RESUME_EXPIRY_SEC } : undefined;
+
+  client.publish(topics.commands(vehicleId), JSON.stringify(command), { qos: 1, properties }, (err) => {
     if (err) console.error("[mqtt] command publish failed", err);
   });
 

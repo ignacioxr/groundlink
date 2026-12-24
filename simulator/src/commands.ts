@@ -1,5 +1,7 @@
 import { COMMAND_TYPES, type CommandAck, type CommandType, type VehicleCommand } from "./topics.js";
 
+export const MAX_COMMAND_AGE_MS = 5000;
+
 export type ParsedCommand =
   | { kind: "valid"; command: VehicleCommand }
   | { kind: "invalid"; commandId: string }
@@ -10,6 +12,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const isCommandType = (value: unknown): value is CommandType =>
   typeof value === "string" && (COMMAND_TYPES as readonly string[]).includes(value);
+
+export const isCommandExpired = (command: VehicleCommand, now: number): boolean => {
+  if (command.type === "HALT") return false;
+
+  return Math.abs(now - command.issuedAt) > MAX_COMMAND_AGE_MS;
+}
 
 
 export function parseCommand(raw: string): ParsedCommand {

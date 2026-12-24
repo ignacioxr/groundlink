@@ -32,7 +32,7 @@ export type VehicleCommand = {
 export const ACK_STATUSES = ["ACCEPTED", "REJECTED"] as const;
 export type AckStatus = (typeof ACK_STATUSES)[number];
 
-export const REJECT_REASONS = ["invalid-command", "battery-depleted"] as const;
+export const REJECT_REASONS = ["invalid-command", "battery-depleted", "command-expired"] as const;
 export type RejectReason = (typeof REJECT_REASONS)[number];
 
 export type CommandAck = {

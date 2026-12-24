@@ -58,7 +58,7 @@ The console sends `HALT` / `RESUME` with a unique `commandId`. The vehicle appli
 |---|---|
 | `PENDING` | Sent, no ack yet |
 | `ACCEPTED` | The vehicle applied it |
-| `REJECTED` | The vehicle refused it (for example `invalid-command`, `battery-depleted`), or the console was offline and never sent it (`console-offline`) |
+| `REJECTED` | The vehicle refused it (for example `invalid-command`, `battery-depleted`, `command-expired`), or the console was offline and never sent it (`console-offline`) |
 | `TIMEOUT` | No ack within 5 s. This means unknown, not failed: a late ack still resolves it |
 
 **Idempotency, in two layers:**
@@ -72,7 +72,12 @@ The console sends `HALT` / `RESUME` with a unique `commandId`. The vehicle appli
 - `HALT` is never blocked by a pending command; `RESUME` is.
 - Nothing is sent while the console's own broker connection is down, so commands clicked while offline are not queued and delivered later.
 
-**Known limitation:** a command sent just before a link freezes or drops can still reach a vehicle late, because QoS 1 retries it after reconnecting. The next step is MQTT 5 message expiry on commands, so the broker drops them once they are too old to be safe, plus an age check on the vehicle.
+**Command expiry.** A command sent just before a link freezes or drops can still reach the vehicle late, because QoS 1 retries it. A late `HALT` is safe, a late `RESUME` is not, so only `RESUME` expires:
+
+- **On the vehicle.** A `RESUME` whose `issuedAt` is more than 5 s from the vehicle's clock, in the past or in the future, is answered with `REJECTED (command-expired)`. This is the main protection, because the message may already have left the broker when the vehicle froze.
+- **On the broker.** The console publishes `RESUME` with an MQTT 5 message expiry of 5 s, so the broker drops it if it is still waiting to be delivered.
+
+The age check needs the console and vehicle clocks to be synchronized (NTP or GPS time in a real deployment).
 
 ## TAK integration (Cursor on Target)
 
@@ -158,7 +163,7 @@ Unit tests run with Vitest and need no broker, browser or Docker. From the repo 
 | Package | What is covered |
 |---|---|
 | `web` | Link status limits (`OK` / `STALE` / `LOST` / `OFFLINE`), when a command can be sent, acks, late acks and timeouts |
-| `simulator` | Movement, halting, stopping when the battery is depleted, rejected `RESUME` |
+| `simulator` | Movement, halting, stopping when the battery is depleted, rejected `RESUME`, command expiry |
 | `tak-bridge` | Telemetry to CoT mapping, XML escaping, stream framing (no XML declaration), 1 Hz throttle |
 
 GitHub Actions runs the tests and the type-check for the three packages, plus the web lint and build, on every pull request and on every push to `main`.
@@ -179,6 +184,7 @@ SIM_PID=$(pgrep -f "^node .*src/index.ts" | grep -vx "$(lsof -ti tcp:8087 -sTCP:
 | `kill -STOP $SIM_PID` | `STALE` at ~1.5 s, `LOST` at ~5 s, `OFFLINE (connection-lost)` at ~8 to 9 s (keepalive timeout, like a dead radio link) |
 | `kill -CONT $SIM_PID` after OFFLINE | Reconnects, publishes `ONLINE`, back to `OK` |
 | Send the same `commandId` twice | One state change, two identical acks |
+| Click HALT, `kill -STOP $SIM_PID`, click RESUME right away, wait 6 s, `kill -CONT $SIM_PID` | `RESUME TIMEOUT`, then `RESUME REJECTED (command-expired)`; the vehicle stays `IDLE` |
 | `kill -STOP $SIM_PID`, click HALT right away, wait 5 s | `HALT TIMEOUT`; after a quick `kill -CONT $SIM_PID`, a late `HALT ACCEPTED` |
 
 With a TAK client connected:
