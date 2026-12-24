@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import mqtt, { type MqttClient } from "mqtt";
 import { applyCommand, createFleet, step, toTelemetry } from "./vehicle.js";
 import { config } from "./config.js";
-import { createAckLog, parseCommand, type AckLog } from "./commands.js";
+import { createAckLog, isCommandExpired, parseCommand, type AckLog } from "./commands.js";
 import { topics, type CommandAck, type VehicleCommand, type VehicleStatusMessage } from "./topics.js";
 
 const MAX_STEP_SEC = 0.5;
@@ -78,6 +78,11 @@ function execute(vehicleId: string, command: VehicleCommand): CommandAck {
   const vehicle = fleet.find((v) => v.id === vehicleId);
 
   if (!vehicle) return { commandId, vehicleId, status: "REJECTED", reason: "invalid-command" };
+
+  if (isCommandExpired(command, Date.now())) {
+    console.log(`[sim] ${vehicleId} ${type} rejected: command-expired`);
+    return { commandId, vehicleId, status: "REJECTED", reason: "command-expired" };
+  }
 
   const result = applyCommand(vehicle, type);
 
